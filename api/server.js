@@ -28,7 +28,6 @@ function getBaseArgs() {
   const tmpCookies = path.join('/tmp', 'cookies.txt');
   let cookiesReady = false;
 
-  // Option 1: from YOUTUBE_COOKIES env var (Render dashboard)
   if (process.env.YOUTUBE_COOKIES) {
     try {
       fs.writeFileSync(tmpCookies, process.env.YOUTUBE_COOKIES, 'utf8');
@@ -39,7 +38,6 @@ function getBaseArgs() {
     }
   }
 
-  // Option 2: cookies.txt file (local dev)
   if (!cookiesReady) {
     const fileCookies = path.join(__dirname, '..', 'cookies.txt');
     if (fs.existsSync(fileCookies)) {
@@ -82,6 +80,14 @@ function spawnYtDlp(args) {
   });
 }
 
+// Format definitions — single source of truth used by both /api/info and /api/download
+const FORMAT_MAP = {
+  '720p':  'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]',
+  '480p':  'bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]',
+  '360p':  'bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]',
+  'audio': 'bestaudio[ext=m4a]/bestaudio',
+};
+
 app.post('/api/info', async (req, res) => {
   const { url } = req.body;
   if (!url) return res.status(400).json({ error: 'No URL provided.' });
@@ -95,10 +101,10 @@ app.post('/api/info', async (req, res) => {
     const secs = String(Math.floor(dur % 60)).padStart(2, '0');
 
     const formats = [
-      { label: 'MP4 720p',  format: '(22/b)[height<=720]', quality: '720p'  },
-      { label: 'MP4 480p',  format: '(b)[height<=480]',    quality: '480p'  },
-      { label: 'MP4 360p',  format: '(18/b)[height<=360]', quality: '360p'  },
-      { label: 'MP3 Audio', format: 'bestaudio[ext=m4a]/bestaudio', quality: 'audio', isAudio: true },
+      { label: 'MP4 720p',  format: '720p',  quality: '720p'  },
+      { label: 'MP4 480p',  format: '480p',  quality: '480p'  },
+      { label: 'MP4 360p',  format: '360p',  quality: '360p'  },
+      { label: 'MP3 Audio', format: 'audio', quality: 'audio', isAudio: true },
     ];
 
     res.json({
@@ -119,6 +125,9 @@ app.get('/api/download', (req, res) => {
   const { url, format, title, isAudio } = req.query;
   if (!url || !format) return res.status(400).json({ error: 'Missing url or format.' });
 
+  // Resolve format key to actual yt-dlp format string
+  const ytFormat = FORMAT_MAP[format] || format;
+
   const safeTitle = (title || 'video').replace(/[^\w\s\-]/g, '').trim().substring(0, 80) || 'video';
   const ext       = isAudio === 'true' ? 'm4a' : 'mp4';
   const mime      = isAudio === 'true' ? 'audio/mp4' : 'video/mp4';
@@ -130,11 +139,11 @@ app.get('/api/download', (req, res) => {
   req.setTimeout(0);
   res.setTimeout(0);
 
-  const args = ['--format', format, '--output', '-'];
+  const args = ['--format', ytFormat, '--output', '-'];
   if (isAudio === 'true') args.push('--no-post-overwrites');
   args.push(url);
 
-  console.log(`[download] "${safeTitle}" | format: ${format}`);
+  console.log(`[download] "${safeTitle}" | format key: ${format} | yt-dlp format: ${ytFormat}`);
   const child = spawn(YT_DLP, [...getBaseArgs(), ...args]);
 
   child.stdout.pipe(res);
